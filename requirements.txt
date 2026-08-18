@@ -1,0 +1,5 @@
+pymupdf
+Pillow
+numpy
+faster-whisper
+claude-agent-sdk
