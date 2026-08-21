@@ -10,23 +10,37 @@ echo.
 
 echo [1/4] checking python
 
-REM Find a python that actually RUNS. "where python" is not enough: the
-REM Microsoft Store app-execution-alias stub sits on PATH, answers "where",
-REM then prints "Python was not found..." and fails when you run it.
-REM Asking it to print sys.executable filters the stub out for free.
+REM Find a python that actually RUNS, and is 3.10+. Two traps here:
+REM   - the Microsoft Store app-execution-alias stub sits on PATH and answers
+REM     "where python", then prints "Python was not found..." and fails.
+REM   - a real install done without "Add python.exe to PATH" is invisible to
+REM     PATH but perfectly usable, so look in the standard folders too.
+REM :try below runs each candidate and accepts only one that reports 3.10+.
 set "PYEXE="
-for /f "delims=" %%p in ('py -3 -c "import sys;print(sys.executable)" 2^>nul') do set "PYEXE=%%p"
-if not defined PYEXE (
-  for /f "delims=" %%p in ('python -c "import sys;print(sys.executable)" 2^>nul') do set "PYEXE=%%p"
-)
+
+for /f "delims=" %%p in ('py -3 -c "import sys;print(sys.executable)" 2^>nul') do call :try "%%p"
+for /f "delims=" %%p in ('python -c "import sys;print(sys.executable)" 2^>nul') do call :try "%%p"
+for /f "delims=" %%p in ('python3 -c "import sys;print(sys.executable)" 2^>nul') do call :try "%%p"
+
+REM Nothing usable on PATH - sweep the standard install locations.
+call :tryglob "%LOCALAPPDATA%\Programs\Python"
+call :tryglob "%ProgramFiles%"
+call :tryglob "%ProgramFiles(x86)%"
+call :tryglob "C:"
 
 if not defined PYEXE (
   echo.
-  echo [ERROR] No working Python found.
+  echo [ERROR] No working Python 3.10+ found.
   echo.
-  echo   If "python" opens the Microsoft Store, or prints
-  echo   "Python was not found", that is an app execution alias, not Python.
-  echo   Fix it with either of these:
+  echo   Tried: py -3, python, python3, and a scan of
+  echo     %LOCALAPPDATA%\Programs\Python
+  echo     %ProgramFiles%   and   C:\Python3x
+  echo.
+  echo   "where python" says:
+  where python 2>nul || echo     ^(not on PATH at all^)
+  echo.
+  echo   If that path ends in WindowsApps, it is a Microsoft Store app
+  echo   execution alias - a stub, not Python. Fix with either of these:
   echo.
   echo     a^) Install Python 3.10+ from https://www.python.org/downloads/
   echo        and TICK "Add python.exe to PATH" in the installer.
@@ -36,22 +50,7 @@ if not defined PYEXE (
   goto :fail
 )
 
-set "PYVER="
-for /f "tokens=2" %%v in ('"!PYEXE!" -V 2^>^&1') do set "PYVER=%%v"
-echo        found Python !PYVER! at !PYEXE!
-set "PYMAJ=0"
-set "PYMIN=0"
-for /f "tokens=1,2 delims=." %%a in ("!PYVER!") do (
-  set "PYMAJ=%%a"
-  set "PYMIN=%%b"
-)
-set "PYOK=1"
-if !PYMAJ! LSS 3 set "PYOK=0"
-if !PYMAJ! EQU 3 if !PYMIN! LSS 10 set "PYOK=0"
-if not "!PYOK!"=="1" (
-  echo [ERROR] Python 3.10 or newer is required, this is !PYVER!.
-  goto :fail
-)
+echo        using Python !PYVER! at !PYEXE!
 
 where ffmpeg >nul 2>&1
 if errorlevel 1 echo        [WARN] ffmpeg not on PATH - audio cutting and baking will not work.
@@ -118,6 +117,38 @@ echo   3. Start with run.bat to browse the work folder in a browser.
 echo.
 pause
 exit /b 0
+
+REM ---------------------------------------------------------------------
+REM :tryglob <parent> - test every <parent>\Python3*\python.exe under it.
+:tryglob
+if defined PYEXE goto :eof
+if "%~1"=="" goto :eof
+for /f "delims=" %%d in ('dir /b /ad "%~1\Python3*" 2^>nul') do call :try "%~1\%%d\python.exe"
+goto :eof
+
+REM :try <path to python.exe> - accept only if it runs and reports 3.10+.
+:try
+if defined PYEXE goto :eof
+if "%~1"=="" goto :eof
+if not exist "%~1" goto :eof
+set "TVER="
+for /f "tokens=2" %%v in ('"%~1" -V 2^>^&1') do set "TVER=%%v"
+if not defined TVER goto :eof
+set "TMAJ=0"
+set "TMIN=0"
+for /f "tokens=1,2 delims=." %%a in ("!TVER!") do (
+  set "TMAJ=%%a"
+  set "TMIN=%%b"
+)
+set /a "TMAJ=TMAJ+0, TMIN=TMIN+0" >nul 2>&1
+if !TMAJ! LSS 3 goto :eof
+if !TMAJ! EQU 3 if !TMIN! LSS 10 (
+  echo        [skip] Python !TVER! at %~1 is too old, need 3.10+
+  goto :eof
+)
+set "PYEXE=%~1"
+set "PYVER=!TVER!"
+goto :eof
 
 :fail
 echo.
